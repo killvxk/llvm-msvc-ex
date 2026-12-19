@@ -19,6 +19,7 @@
 #include "xVMProtect.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Passes/PassPlugin.h"
+#include "morok/pipeline/Plugin.hpp"
 
 #include <AliasAccess.h>
 #include <GlobalsEncryption.h>
@@ -98,6 +99,8 @@ llvm::PassPluginLibraryInfo getObfuscationPluginInfo() {
         });
         //PB.registerVectorizerStartEPCallback(
         //    [](FunctionPassManager &FPM, OptimizationLevel Level) {});
+
+        morok::pipeline::getPluginInfo().RegisterPassBuilderCallbacks(PB);
       }};
 }
 

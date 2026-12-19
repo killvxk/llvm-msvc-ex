@@ -1,0 +1,7 @@
+[global]
+preset = "none"
+
+[passes.bcf]
+enabled = true
+probability = 100
+iterations = 1

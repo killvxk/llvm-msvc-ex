@@ -1,3 +1,71 @@
+set(MOROK_PASS_SOURCES
+        Morok/src/passes/AdversarialFunctionMerging.cpp
+        Morok/src/passes/AdversarialSelfTuning.cpp
+        Morok/src/passes/AlgebraicEncoding.cpp
+        Morok/src/passes/Substitution.cpp
+        Morok/src/passes/Mba.cpp
+        Morok/src/passes/ConstantEncryption.cpp
+        Morok/src/passes/SplitBasicBlocks.cpp
+        Morok/src/passes/StackCoalescing.cpp
+        Morok/src/passes/StackDeltaGames.cpp
+        Morok/src/passes/StackRebase.cpp
+        Morok/src/passes/PointerLaundering.cpp
+        Morok/src/passes/TypePunning.cpp
+        Morok/src/passes/PhiTangling.cpp
+        Morok/src/passes/AliasOpaquePredicates.cpp
+        Morok/src/passes/ExternalOpaquePredicates.cpp
+        Morok/src/passes/ExternalSecretBinding.cpp
+        Morok/src/passes/EnvBindingKdf.cpp
+        Morok/src/passes/CoherentDecoys.cpp
+        Morok/src/passes/CodeRegionKdf.cpp
+        Morok/src/passes/DataFlowIntegrity.cpp
+        Morok/src/passes/BogusControlFlow.cpp
+        Morok/src/passes/Flattening.cpp
+        Morok/src/passes/DataEntangledFlattening.cpp
+        Morok/src/passes/NonInvertibleState.cpp
+        Morok/src/passes/StateOpaquePredicates.cpp
+        Morok/src/passes/InterproceduralFsm.cpp
+        Morok/src/passes/MicrocodeStress.cpp
+        Morok/src/passes/MisleadingMetadata.cpp
+        Morok/src/passes/MqGate.cpp
+        Morok/src/passes/ChaosStateMachine.cpp
+        Morok/src/passes/CallerKeyedDispatch.cpp
+        Morok/src/passes/ReturnlessDispatch.cpp
+        Morok/src/passes/Mirage.cpp
+        Morok/src/passes/FunctionFission.cpp
+        Morok/src/passes/OptimizerAmplification.cpp
+        Morok/src/passes/PerBuildPolymorphism.cpp
+        Morok/src/passes/ArithmeticTables.cpp
+        Morok/src/passes/UniformPrimitiveLowering.cpp
+        Morok/src/passes/Virtualization.cpp
+        Morok/src/passes/HashGatedSelfDecrypt.cpp
+        Morok/src/passes/NativeCodePack.cpp
+        Morok/src/passes/SealedBlob.cpp
+        Morok/src/passes/FaultPagedPayload.cpp
+        Morok/src/passes/SelfChecksumConstants.cpp
+        Morok/src/passes/ShamirShare.cpp
+        Morok/src/passes/MutualGuardGraph.cpp
+        Morok/src/passes/Nanomites.cpp
+        Morok/src/passes/PathExplosion.cpp
+        Morok/src/passes/RuntimeSeal.cpp
+        Morok/src/passes/TracerAttestation.cpp
+        Morok/src/passes/TraceKeying.cpp
+        Morok/src/passes/DispatcherlessRouting.cpp
+        Morok/src/passes/StringEncryption.cpp
+        Morok/src/passes/FunctionWrapper.cpp
+        Morok/src/passes/SubThresholdPersistence.cpp
+        Morok/src/passes/VectorObfuscation.cpp
+        Morok/src/passes/IndirectBranch.cpp
+        Morok/src/passes/FunctionCallObfuscate.cpp
+        Morok/src/passes/AntiAnalysis.cpp
+        Morok/src/passes/ChameleonAbi.cpp
+        Morok/src/passes/CayleyMesh.cpp
+        Morok/src/passes/CpsTailChain.cpp
+        Morok/src/passes/RnsArithmetic.cpp
+        Morok/src/passes/DecoyStrings.cpp
+        Morok/src/passes/VTableIntegrity.cpp
+)
+
 add_llvm_pass_plugin(Obfuscation
         CryptoUtils.cpp
         Substitution.cpp
@@ -29,10 +97,56 @@ add_llvm_pass_plugin(Obfuscation
         CodePicPass.cpp
         SmallVmpPass.cpp
         Plugin.cpp
+        Morok/src/core/Entropy.cpp
+        Morok/src/config/Preset.cpp
+        Morok/src/config/Resolver.cpp
+        Morok/src/config/TomlLoader.cpp
+        Morok/src/ir/Annotations.cpp
+        Morok/src/ir/InstUtil.cpp
+        Morok/src/ir/IRRandom.cpp
+        Morok/src/ir/PolyPrimitives.cpp
+        Morok/src/ir/Reg2Mem.cpp
+        Morok/src/ir/SymbolCloak.cpp
+        Morok/src/ir/ControlFlowFlattener.cpp
+        Morok/src/runtime/PlatformRuntime.cpp
+        ${MOROK_PASS_SOURCES}
+        Morok/src/pipeline/Scheduler.cpp
+        Morok/src/pipeline/Plugin.cpp
 
         ADDITIONAL_HEADER_DIRS
         ${PROJECT_SOURCE_DIR}
 
+        LINK_COMPONENTS
+        Core
+        Support
+        IRReader
+        AsmParser
+        BitWriter
+        Analysis
+        TransformUtils
+        Passes
+        Demangle
+        TargetParser
+
         DEPENDS
         intrinsics_gen
 )
+
+set(MOROK_INCLUDE_DIRS
+        ${CMAKE_CURRENT_SOURCE_DIR}/Morok/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/Morok/third_party/tomlplusplus)
+set(MOROK_COMPAT_HEADER
+        ${CMAKE_CURRENT_SOURCE_DIR}/Morok/include/morok/compat/Llvm18.hpp)
+set(MOROK_OBF_TARGETS Obfuscation)
+if(TARGET obj.Obfuscation)
+    list(APPEND MOROK_OBF_TARGETS obj.Obfuscation)
+endif()
+foreach(_target IN LISTS MOROK_OBF_TARGETS)
+    target_include_directories(${_target} PRIVATE ${MOROK_INCLUDE_DIRS})
+    target_compile_features(${_target} PRIVATE cxx_std_23)
+    if(MSVC)
+        target_compile_options(${_target} PRIVATE "/FI${MOROK_COMPAT_HEADER}")
+    else()
+        target_compile_options(${_target} PRIVATE -include "${MOROK_COMPAT_HEADER}")
+    endif()
+endforeach()
