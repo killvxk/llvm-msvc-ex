@@ -22,7 +22,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [1/6] Baseline compile and run
+echo [1/7] Baseline compile and run
 "%CLANG%" -O2 test_morok.c -o "%TESTDIR%\base.exe" >"%TESTDIR%\base.log" 2>&1
 if errorlevel 1 (
     type "%TESTDIR%\base.log"
@@ -35,7 +35,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-echo [2/6] Static registration and mid preset
+echo [2/7] Static registration and mid preset
 "%CLANG%" -O2 -mllvm -morok -mllvm -morok-preset=mid test_morok.c -o "%TESTDIR%\mid.exe" >"%TESTDIR%\mid.log" 2>&1
 if errorlevel 1 (
     type "%TESTDIR%\mid.log"
@@ -54,7 +54,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-echo [3/6] BCF marker and IR difference
+echo [3/7] BCF marker and IR difference
 "%CLANG%" -O2 -S -emit-llvm morok_smoke.c -o "%TESTDIR%\morok_base.ll" >"%TESTDIR%\bcf_base.log" 2>&1
 if errorlevel 1 (
     type "%TESTDIR%\bcf_base.log"
@@ -89,7 +89,7 @@ if errorlevel 1 (
     goto :fail
 )
 
-echo [4/6] Seed determinism
+echo [4/7] Seed determinism
 "%CLANG%" -O2 -mllvm -morok -mllvm -morok-preset=mid -mllvm -morok-seed=1234 -S -emit-llvm test_morok.c -o "%TESTDIR%\seed_1234_a.ll" >"%TESTDIR%\seed_a.log" 2>&1
 if errorlevel 1 (
     type "%TESTDIR%\seed_a.log"
@@ -119,7 +119,7 @@ if not errorlevel 1 (
     goto :fail
 )
 
-echo [5/6] Opt static registration
+echo [5/7] Opt static registration
 "%CLANG%" -O1 -S -emit-llvm morok_smoke.c -o "%TESTDIR%\morok_input.ll" >"%TESTDIR%\opt_input.log" 2>&1
 if errorlevel 1 (
     type "%TESTDIR%\opt_input.log"
@@ -137,7 +137,7 @@ if not exist "%TESTDIR%\morok_opt.ll" (
     goto :fail
 )
 
-echo [6/6] Old Obfuscation coexistence
+echo [6/7] Old Obfuscation coexistence
 "%CLANG%" -O1 -mllvm -fla test_morok.c -o "%TESTDIR%\fla.exe" >"%TESTDIR%\fla.log" 2>&1
 if errorlevel 1 (
     type "%TESTDIR%\fla.log"
@@ -147,6 +147,13 @@ if errorlevel 1 (
 "%TESTDIR%\fla.exe"
 if errorlevel 1 (
     echo FAIL: old Obfuscation execution
+    goto :fail
+)
+
+echo [7/7] Full Morok pass pipeline coverage
+call "%~dp0test_morok_passes.bat"
+if errorlevel 1 (
+    echo FAIL: Morok pass pipeline coverage
     goto :fail
 )
 

@@ -10,6 +10,8 @@
 
 #include "morok/passes/FunctionWrapper.hpp"
 
+#include "llvm/IR/AttributeMask.h"
+#include "llvm/IR/Attributes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
@@ -70,9 +72,20 @@ Function *makeForwarder(Module &M, CallBase &cb) {
     // Carry the call site's parameter/return/function attributes onto both the
     // forwarder declaration and the forwarded call, so ABI attributes
     // (byval/sret/swifterror/align/...) survive the extra indirection instead
-    // of being silently dropped.
+    // of being silently dropped.  Callsite-only attributes (e.g. builtin and
+    // elementtype) are legal on the forwarded call but rejected on a Function
+    // definition by the IR verifier.
     const AttributeList AL = cb.getAttributes();
-    wrap->setAttributes(AL);
+    AttributeMask CallsiteOnly;
+    CallsiteOnly.addAttribute(Attribute::Builtin);
+    CallsiteOnly.addAttribute(Attribute::ElementType);
+    AttributeList FnAL = AL;
+    LLVMContext &Ctx = M.getContext();
+    FnAL = FnAL.removeFnAttributes(Ctx, CallsiteOnly);
+    FnAL = FnAL.removeRetAttributes(Ctx, CallsiteOnly);
+    for (unsigned I = 0, E = wrapTy->getNumParams(); I != E; ++I)
+        FnAL = FnAL.removeParamAttributes(Ctx, I, CallsiteOnly);
+    wrap->setAttributes(FnAL);
 
     IRBuilder<> B(BasicBlock::Create(M.getContext(), "entry", wrap));
     std::vector<Value *> args;
