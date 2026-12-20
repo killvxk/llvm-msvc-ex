@@ -127,6 +127,11 @@ set /a TOTAL+=1
 call :check_scheduler_pass misleading morok_scheduler_none.toml "%TESTDIR%\linux.bc" ir "morok.misleading.metadata" "internal alias"
 if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
 set /a TOTAL+=1
+for /f "usebackq tokens=1-4 delims=|" %%A in ("morok_scheduler_passes.txt") do (
+    call :check_scheduler_matrix "%%A" "%%B" "%%C" "%%D"
+    if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
+    set /a TOTAL+=1
+)
 
 echo.
 if !FAILED! gtr 0 (
@@ -257,6 +262,89 @@ exit /b 0
 :sched_ir_only
 del /q "%SOUT%" "%SOPTLOG%" >nul 2>&1
 echo   PASS scheduler %SNAME%
+exit /b 0
+
+:check_scheduler_matrix
+set "SNAME=%~1"
+set "SSECTION=%~2"
+set "SMODE=%~3"
+set "SEXTRA=%~4"
+set "SCFG=%TESTDIR%\sched_cfg_%SNAME%.toml"
+> "%SCFG%" echo [global]
+>>"%SCFG%" echo preset = "none"
+>>"%SCFG%" echo seed = 1234
+>>"%SCFG%" echo.
+>>"%SCFG%" echo [passes]
+if /I "%SEXTRA%"=="tfunction" (
+    call :append_scheduler_section "%SCFG%" "%SSECTION%"
+    >>"%SCFG%" echo generator = "tfunction"
+) else (
+    if not "%SEXTRA%"=="" call :append_scheduler_section "%SCFG%" "%SEXTRA%"
+    call :append_scheduler_section "%SCFG%" "%SSECTION%"
+)
+set "SIN=%TESTDIR%\win.bc"
+set "SBASE=%TESTDIR%\win_base.ll"
+if /I "%SMODE%"=="linux" set "SIN=%TESTDIR%\linux.bc"
+if /I "%SMODE%"=="linux" set "SBASE=%TESTDIR%\linux_base.ll"
+set "SOPTLOG=%TESTDIR%\opt_schedm_%SNAME%.log"
+set "SOUT=%TESTDIR%\schedm_%SNAME%.ll"
+set "MOROK_CONFIG=%SCFG%"
+"%OPT%" -S -verify-each -passes=morok "%SIN%" -o "%SOUT%" > "%SOPTLOG%" 2>&1
+set "SOPT_RC=!ERRORLEVEL!"
+set "MOROK_CONFIG="
+if not "!SOPT_RC!"=="0" (
+    echo   FAIL opt scheduler %SNAME%
+    type "%SOPTLOG%"
+    exit /b 1
+)
+fc /b "%SBASE%" "%SOUT%" >nul
+set "SFC=!ERRORLEVEL!"
+if "!SFC!"=="0" (
+    echo   FAIL unchanged scheduler %SNAME%
+    exit /b 1
+)
+if not "!SFC!"=="1" (
+    echo   FAIL IR compare scheduler %SNAME%
+    exit /b 1
+)
+if /I "%SMODE%"=="linux" (
+    del /q "%SOUT%" "%SOPTLOG%" >nul 2>&1
+    echo   PASS scheduler matrix %SNAME% ^(IR change^)
+    exit /b 0
+)
+set "SEXE=%TESTDIR%\schedm_%SNAME%.exe"
+set "SOUTLOG=%TESTDIR%\schedm_%SNAME%.run.log"
+set "SOUTTXT=%TESTDIR%\schedm_%SNAME%.out"
+"%CLANG%" -O0 "%SOUT%" -o "%SEXE%" > "%SOUTLOG%" 2>&1
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL link scheduler %SNAME%
+    type "%SOUTLOG%"
+    exit /b 1
+)
+"%SEXE%" > "%SOUTTXT%" 2>> "%SOUTLOG%"
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL run scheduler %SNAME%
+    type "%SOUTLOG%"
+    exit /b 1
+)
+fc /b "%TESTDIR%\base.out" "%SOUTTXT%" >nul
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL output mismatch scheduler %SNAME%
+    exit /b 1
+)
+del /q "%SOUT%" "%SEXE%" "%SOUTTXT%" "%SOUTLOG%" "%SOPTLOG%" >nul 2>&1
+echo   PASS scheduler matrix %SNAME%
+exit /b 0
+
+:append_scheduler_section
+>>"%~1" echo [passes.%~2]
+>>"%~1" echo enabled = true
+>>"%~1" echo probability = 100
+if /I "%~2"=="virtualization" (
+    >>"%~1" echo max_functions = 8
+    >>"%~1" echo max_instructions = 1200
+    >>"%~1" echo max_registers = 255
+)
 exit /b 0
 
 :fail
