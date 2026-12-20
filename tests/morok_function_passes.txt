@@ -36,3 +36,5 @@ morok-indbr
 morok-rns-arith
 morok-alg-encode
 morok-cayley-mesh
+morok-fission
+morok-returnless

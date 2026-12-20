@@ -453,19 +453,17 @@ expands the rationale for the major ordering constraints.
 
 ### Pass Inventory
 
-Each pass can be run standalone with `-passes=morok-*` where the plugin registers
-that name, or through the scheduler with a TOML section. Rows marked
-`scheduler-only` have config support but no current plugin parsing callback.
-Some final hygiene transforms, such as misleading metadata, leaf-helper seal
-binding, protection-helper hardening, and private-linkage cleanup for generated
-`morok.*` helpers, are scheduler-only.
+Each pass can be run standalone with `-passes=...` using the name in the table,
+or through the scheduler with a TOML section. Some final hygiene transforms,
+such as leaf-helper seal binding, protection-helper hardening, and
+private-linkage cleanup for generated `morok.*` helpers, are scheduler-only.
 
 #### Structural, Control-Flow, and Decompiler Stress
 
 | Capability | `-passes` name | TOML section | Summary |
 |---|---|---|---|
 | Split basic blocks | `morok-split` | `split_blocks` | Splits blocks into more dispatch targets. |
-| Function fission | scheduler-only | `function_fission` | Outlines single-entry/single-exit regions of a function into fresh internal `morok.fission.*` callees (via `CodeExtractor`), so the source function boundaries no longer match the binary and the call graph fans out. Shrinking the originals also brings oversized functions back under the per-function obfuscation/integrity budgets so the seal-binding passes can reach them. Parts are marked `noinline`; EH/`setjmp`/varargs/computed-goto functions are skipped. |
+| Function fission | `morok-fission` | `function_fission` | Outlines single-entry/single-exit regions of a function into fresh internal `morok.fission.*` callees (via `CodeExtractor`), so the source function boundaries no longer match the binary and the call graph fans out. Shrinking the originals also brings oversized functions back under the per-function obfuscation/integrity budgets so the seal-binding passes can reach them. Parts are marked `noinline`; EH/`setjmp`/varargs/computed-goto functions are skipped. |
 | Bogus control flow | `morok-bcf` | `bcf` | Adds opaque-true guarded junk/decoy edges with optional entropy and inline-asm pressure. |
 | Flattening | `morok-flatten` | `flattening` | Classic switch-dispatcher control-flow flattening. |
 | Data-entangled flattening | `morok-entfla` | `data_entangled_flattening` | Stores successor state through live-data and previous-state tokens. |
@@ -516,7 +514,7 @@ binding, protection-helper hardening, and private-linkage cleanup for generated
 | Sealed blobs | `morok-sealedblob` | `sealed_blob` | Encrypts explicit `.morok.sealed` byte-array globals and rewrites supported reads through per-blob lazy accessors keyed by RuntimeSeal/external-proof material, with optional runtime-keyed magic-prefix diagnostics. |
 | Function-call obfuscation | `morok-fco` | `function_call_obfuscate` | Hides external calls behind per-site import indirection. Linux/macOS 64-bit paths use manual export-by-hash resolvers where supported; unsupported targets use per-site cloaked dynamic lookup. |
 | Caller-keyed dispatch | `morok-ckd` | `caller_keyed_dispatch` | Collapses surviving direct user calls through native dispatch hubs keyed by caller context and post-link sealed integrity bytes. With `carriers > 1` the indirect jump rotates across distinct callee-saved carrier registers (per-register dispatchers `br x20`/`br x22`/…), so the control transfer at each site looks bespoke. AArch64's frame-base register `x19` is excluded. |
-| Returnless dispatch | scheduler-only | `returnless_dispatch` | Rewrites tail-position returns (`return f(...)`) into indirect tail branches: the function leaves through a computed `br x16` / `jmp *rax` read from a hidden slot instead of a `ret`, and the callee target is no longer a direct edge. Perfect-forwarding sites use `musttail` (guaranteed no `ret`); others use a `tail` hint. Only genuine tail-position returns qualify — returns of computed values keep a normal ABI return, and escaping/EH/`setjmp`/varargs/`sret`/`byval` sites are skipped. Off by default; opt-in while validated per platform. |
+| Returnless dispatch | `morok-returnless` | `returnless_dispatch` | Rewrites tail-position returns (`return f(...)`) into indirect tail branches: the function leaves through a computed `br x16` / `jmp *rax` read from a hidden slot instead of a `ret`, and the callee target is no longer a direct edge. Perfect-forwarding sites use `musttail` (guaranteed no `ret`); others use a `tail` hint. Only genuine tail-position returns qualify — returns of computed values keep a normal ABI return, and escaping/EH/`setjmp`/varargs/`sret`/`byval` sites are skipped. Off by default; opt-in while validated per platform. |
 | Function wrapper | `morok-funcwrap` | `function_wrapper` | Wraps calls after per-function transforms so callers see proxy edges. |
 | VTable integrity | `morok-vtable` | `vtable_integrity` | Guards Itanium C++ virtual dispatches by expected vptr, slot, target, and cookie hash. |
 | Decoy strings | `morok-decoystr` | `decoy_strings` | Distributes retained honeypot diagnostics and fake logging infrastructure. When string encryption also runs, decoy globals are routed through the same encryption path as real strings so static triage cannot bucket them as obvious bait. |
@@ -607,7 +605,7 @@ logic is not left as a simple native plaintext island.
 | Page-fault/TLB oracle | `morok-pftlb` | `page_fault_oracles` | Maps protected code islands, validates fault provenance, and folds missing/extra/slow faults into state. |
 | Cache-timing oracle | `morok-cachetime` | `cache_timing_oracles` | Pseudo-random pointer chase over code bytes with clock distribution checks. |
 | Microarchitectural canary | `morok-microcanary` | `microarchitectural_canaries` | Samples branch-prediction/speculation side effects as low-confidence timing evidence. |
-| Misleading metadata | scheduler-only | automatic | Plants retained fake local symbols, aliases, and contradictory-but-valid debug metadata, then hides generated helper symbols with private linkage. |
+| Misleading metadata | `morok-misleading` | automatic | Plants retained fake local symbols, aliases, and contradictory-but-valid debug metadata, then hides generated helper symbols with private linkage. |
 
 #### Windows x86_64 Passes
 

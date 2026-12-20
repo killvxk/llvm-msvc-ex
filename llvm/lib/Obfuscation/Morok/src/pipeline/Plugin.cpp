@@ -39,6 +39,7 @@
 #include "morok/passes/Flattening.hpp"
 #include "morok/passes/FaultPagedPayload.hpp"
 #include "morok/passes/FunctionCallObfuscate.hpp"
+#include "morok/passes/FunctionFission.hpp"
 #include "morok/passes/FunctionWrapper.hpp"
 #include "morok/passes/HashGatedSelfDecrypt.hpp"
 #include "morok/passes/IndirectBranch.hpp"
@@ -46,6 +47,7 @@
 #include "morok/passes/Mba.hpp"
 #include "morok/passes/MicrocodeStress.hpp"
 #include "morok/passes/Mirage.hpp"
+#include "morok/passes/MisleadingMetadata.hpp"
 #include "morok/passes/MqGate.hpp"
 #include "morok/passes/MutualGuardGraph.hpp"
 #include "morok/passes/Nanomites.hpp"
@@ -56,6 +58,7 @@
 #include "morok/passes/PerBuildPolymorphism.hpp"
 #include "morok/passes/PhiTangling.hpp"
 #include "morok/passes/PointerLaundering.hpp"
+#include "morok/passes/ReturnlessDispatch.hpp"
 #include "morok/passes/RnsArithmetic.hpp"
 #include "morok/passes/SealedBlob.hpp"
 #include "morok/passes/SelfChecksumConstants.hpp"
@@ -600,6 +603,10 @@ PassPluginLibraryInfo getPluginInfo() {
                         MPM.addPass(passes::CpsTailChainPass());
                         return true;
                     }
+                    if (name == "morok-misleading") {
+                        MPM.addPass(passes::MisleadingMetadataPass());
+                        return true;
+                    }
                     return false;
                 });
 
@@ -759,6 +766,14 @@ PassPluginLibraryInfo getPluginInfo() {
                     }
                     if (name == "morok-cayley-mesh") {
                         FPM.addPass(passes::CayleyMeshPass());
+                        return true;
+                    }
+                    if (name == "morok-fission") {
+                        FPM.addPass(passes::FunctionFissionPass());
+                        return true;
+                    }
+                    if (name == "morok-returnless") {
+                        FPM.addPass(passes::ReturnlessDispatchPass());
                         return true;
                     }
                     return false;

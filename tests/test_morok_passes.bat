@@ -105,6 +105,7 @@ for /f "usebackq delims=" %%P in ("morok_module_passes.txt") do (
     if /I "%%P"=="morok-tracer" set "MODE=linux"
     if /I "%%P"=="morok-nanomites" set "MODE=linux"
     if /I "%%P"=="morok-vtable" set "MODE=linux"
+    if /I "%%P"=="morok-misleading" set "MODE=linux"
     call :check_pass module "%%P" "!MODE!"
     if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
     set /a TOTAL+=1

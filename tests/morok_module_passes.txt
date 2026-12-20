@@ -41,3 +41,4 @@ morok-decoystr
 morok-vtable
 morok-chameleon-abi
 morok-cps-tail
+morok-misleading

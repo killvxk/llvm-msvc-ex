@@ -24,6 +24,7 @@ namespace morok::passes {
 /// debug metadata so static analyzers see plausible but false function ranges.
 bool misleadingMetadataModule(llvm::Module &M, morok::ir::IRRandom &rng);
 
+/// New-PM module-pass wrapper for standalone use (`-passes=morok-misleading`).
 class MisleadingMetadataPass
     : public llvm::RequiredPassInfoMixin<MisleadingMetadataPass> {
 public:
