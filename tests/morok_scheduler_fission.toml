@@ -1,0 +1,10 @@
+[global]
+preset = "none"
+seed = 1234
+
+[passes.function_fission]
+enabled = true
+probability = 100
+max_splits = 2
+min_region_blocks = 2
+max_region_blocks = 64

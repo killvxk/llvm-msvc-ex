@@ -72,6 +72,30 @@ if not "!ERRORLEVEL!"=="0" (
     echo FAIL: baseline executable run
     goto :fail
 )
+"%CLANG%" -O1 -c -emit-llvm morok_scheduler_fixture.cpp -o "%TESTDIR%\sched.bc" > "%TESTDIR%\fixture_sched.log" 2>&1
+if not "!ERRORLEVEL!"=="0" (
+    type "%TESTDIR%\fixture_sched.log"
+    echo FAIL: scheduler fixture bitcode generation
+    goto :fail
+)
+"%OPT%" -S "%TESTDIR%\sched.bc" -o "%TESTDIR%\sched_base.ll" > "%TESTDIR%\opt_sched_base.log" 2>&1
+if not "!ERRORLEVEL!"=="0" (
+    type "%TESTDIR%\opt_sched_base.log"
+    echo FAIL: scheduler baseline IR generation
+    goto :fail
+)
+"%CLANG%" -O0 "%TESTDIR%\sched_base.ll" -o "%TESTDIR%\sched_base.exe" > "%TESTDIR%\link_sched_base.log" 2>&1
+if not "!ERRORLEVEL!"=="0" (
+    type "%TESTDIR%\link_sched_base.log"
+    echo FAIL: scheduler baseline executable link
+    goto :fail
+)
+"%TESTDIR%\sched_base.exe" > "%TESTDIR%\sched_base.out" 2> "%TESTDIR%\sched_base.err"
+if not "!ERRORLEVEL!"=="0" (
+    type "%TESTDIR%\sched_base.err"
+    echo FAIL: scheduler baseline executable run
+    goto :fail
+)
 
 set "TOTAL=0"
 set "FAILED=0"
@@ -93,12 +117,22 @@ for /f "usebackq delims=" %%P in ("morok_function_passes.txt") do (
     set /a TOTAL+=1
 )
 
+call :check_scheduler_pass fission morok_scheduler_fission.toml "%TESTDIR%\sched.bc" runtime "morok.fission"
+if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
+set /a TOTAL+=1
+call :check_scheduler_pass returnless morok_scheduler_returnless.toml "%TESTDIR%\sched.bc" runtime "morok.retless.slot"
+if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
+set /a TOTAL+=1
+call :check_scheduler_pass misleading morok_scheduler_none.toml "%TESTDIR%\linux.bc" ir "morok.misleading.metadata" "internal alias"
+if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
+set /a TOTAL+=1
+
 echo.
 if !FAILED! gtr 0 (
     echo FAIL: !FAILED! of !TOTAL! Morok pass checks failed
     goto :fail
 )
-echo All !TOTAL! Morok pass pipeline checks PASSED!
+echo All !TOTAL! Morok pass checks PASSED!
 call :cleanup
 exit /b 0
 
@@ -163,6 +197,65 @@ if not "!ERRORLEVEL!"=="0" (
 )
 del /q "%OUT%" "%EXE%" "%OUTTXT%" "%OUTLOG%" "%OPTLOG%" >nul 2>&1
 echo   PASS %KIND% %NAME%
+exit /b 0
+
+:check_scheduler_pass
+set "SNAME=%~1"
+set "SCONFIG=%~2"
+set "SIN=%~3"
+set "SMODE=%~4"
+set "SMARKER=%~5"
+set "SSECOND=%~6"
+set "SOUT=%TESTDIR%\sched_%SNAME%.ll"
+set "SOPTLOG=%TESTDIR%\opt_sched_%SNAME%.log"
+set "MOROK_CONFIG=%CD%\%SCONFIG%"
+"%OPT%" -S -verify-each -passes=morok "%SIN%" -o "%SOUT%" > "%SOPTLOG%" 2>&1
+set "SOPT_RC=!ERRORLEVEL!"
+set "MOROK_CONFIG="
+if not "!SOPT_RC!"=="0" (
+    echo   FAIL opt scheduler %SNAME%
+    type "%SOPTLOG%"
+    exit /b 1
+)
+findstr /C:"%SMARKER%" "%SOUT%" >nul
+if errorlevel 1 (
+    echo   FAIL marker scheduler %SNAME%
+    exit /b 1
+)
+if "%SSECOND%"=="" goto :sched_second_ok
+findstr /C:"%SSECOND%" "%SOUT%" >nul
+if errorlevel 1 (
+    echo   FAIL secondary marker scheduler %SNAME%
+    exit /b 1
+)
+:sched_second_ok
+if /I not "%SMODE%"=="runtime" goto :sched_ir_only
+set "SEXE=%TESTDIR%\sched_%SNAME%.exe"
+set "SOUTLOG=%TESTDIR%\sched_%SNAME%.run.log"
+set "SOUTTXT=%TESTDIR%\sched_%SNAME%.out"
+"%CLANG%" -O0 "%SOUT%" -o "%SEXE%" > "%SOUTLOG%" 2>&1
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL link scheduler %SNAME%
+    type "%SOUTLOG%"
+    exit /b 1
+)
+"%SEXE%" > "%SOUTTXT%" 2>> "%SOUTLOG%"
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL run scheduler %SNAME%
+    type "%SOUTLOG%"
+    exit /b 1
+)
+fc /b "%TESTDIR%\sched_base.out" "%SOUTTXT%" >nul
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL output mismatch scheduler %SNAME%
+    exit /b 1
+)
+del /q "%SOUT%" "%SEXE%" "%SOUTTXT%" "%SOUTLOG%" "%SOPTLOG%" >nul 2>&1
+echo   PASS scheduler %SNAME%
+exit /b 0
+:sched_ir_only
+del /q "%SOUT%" "%SOPTLOG%" >nul 2>&1
+echo   PASS scheduler %SNAME%
 exit /b 0
 
 :fail

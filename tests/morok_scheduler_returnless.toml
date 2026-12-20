@@ -1,0 +1,8 @@
+[global]
+preset = "none"
+seed = 1234
+
+[passes.returnless_dispatch]
+enabled = true
+probability = 100
+max_sites = 8
