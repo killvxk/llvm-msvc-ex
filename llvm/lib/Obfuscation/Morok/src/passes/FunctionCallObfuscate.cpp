@@ -2578,7 +2578,7 @@ AllocaInst *entryAlloca(Function &F, Type *Ty, StringRef Name) {
     return EntryB.CreateAlloca(Ty, nullptr, Name);
 }
 
-Value *emitCachedManualResolved(CallInst *CI, Module &M,
+Value *emitCachedManualResolved(Instruction *CI, Module &M,
                                 FunctionCallee Resolver,
                                 const std::vector<std::uint64_t> &Hashes,
                                 std::uint64_t SiteSalt, StringRef Symbol,
@@ -2621,49 +2621,50 @@ Value *emitCachedManualResolved(CallInst *CI, Module &M,
                     MissBB);
 
     IRBuilder<> MB(MissBB);
-    Value *Resolved = MB.CreateCall(Resolver,
-                                    {ConstantInt::get(I64, Hashes.front()),
-                                     ConstantInt::get(I64, SiteSalt)},
-                                    "morok.fco.hash.resolved");
-    for (std::uint64_t AliasHash : ArrayRef(Hashes).drop_front()) {
-        Value *AliasResolved = MB.CreateCall(
-            Resolver,
-            {ConstantInt::get(I64, AliasHash), ConstantInt::get(I64, SiteSalt)},
-            "morok.fco.hash.alias.resolved");
-        Resolved = MB.CreateSelect(
-            MB.CreateICmpEQ(Resolved, ConstantPointerNull::get(Ptr)),
-            AliasResolved, Resolved, "morok.fco.hash.resolved.alias.sel");
-    }
-    if (UseDlsymFallback) {
-        MB.CreateCondBr(MB.CreateICmpEQ(Resolved, ConstantPointerNull::get(Ptr),
-                                        "morok.fco.hash.miss"),
-                        FallbackBB, StoreBB);
-    }
+    Value *ResolvedForStore = Fallback;
+    if (!Fallback) {
+        Value *Resolved = MB.CreateCall(Resolver,
+                                        {ConstantInt::get(I64, Hashes.front()),
+                                         ConstantInt::get(I64, SiteSalt)},
+                                        "morok.fco.hash.resolved");
+        for (std::uint64_t AliasHash : ArrayRef(Hashes).drop_front()) {
+            Value *AliasResolved = MB.CreateCall(
+                Resolver,
+                {ConstantInt::get(I64, AliasHash),
+                 ConstantInt::get(I64, SiteSalt)},
+                "morok.fco.hash.alias.resolved");
+            Resolved = MB.CreateSelect(
+                MB.CreateICmpEQ(Resolved, ConstantPointerNull::get(Ptr)),
+                AliasResolved, Resolved, "morok.fco.hash.resolved.alias.sel");
+        }
+        if (UseDlsymFallback) {
+            MB.CreateCondBr(MB.CreateICmpEQ(Resolved,
+                                             ConstantPointerNull::get(Ptr),
+                                             "morok.fco.hash.miss"),
+                            FallbackBB, StoreBB);
+        }
+        ResolvedForStore = Resolved;
+        if (UseDlsymFallback) {
+            IRBuilder<> FB(FallbackBB);
+            Value *FallbackResolved = emitManualDlsymLookup(
+                FB, M, Resolver, Symbol, DlsymHash, DlsymSalt, RtldDefaultVal,
+                rng);
+            BasicBlock *FallbackIncoming = FB.GetInsertBlock();
+            FB.CreateBr(StoreBB);
 
-    Value *ResolvedForStore = Resolved;
-    if (UseDlsymFallback) {
-        IRBuilder<> FB(FallbackBB);
-        Value *FallbackResolved = emitManualDlsymLookup(
-            FB, M, Resolver, Symbol, DlsymHash, DlsymSalt, RtldDefaultVal, rng);
-        BasicBlock *FallbackIncoming = FB.GetInsertBlock();
-        FB.CreateBr(StoreBB);
-
-        IRBuilder<> SB(StoreBB);
-        PHINode *FinalResolved =
-            SB.CreatePHI(Ptr, 2, "morok.fco.hash.resolved.final");
-        FinalResolved->addIncoming(Resolved, MissBB);
-        FinalResolved->addIncoming(FallbackResolved, FallbackIncoming);
-        ResolvedForStore = FinalResolved;
-        MB.SetInsertPoint(StoreBB);
+            IRBuilder<> SB(StoreBB);
+            PHINode *FinalResolved =
+                SB.CreatePHI(Ptr, 2, "morok.fco.hash.resolved.final");
+            FinalResolved->addIncoming(Resolved, MissBB);
+            FinalResolved->addIncoming(FallbackResolved, FallbackIncoming);
+            ResolvedForStore = FinalResolved;
+            MB.SetInsertPoint(StoreBB);
+        }
     }
-    if (Fallback) {
-        // Windows has no dlsym fallback: if the PE export scan misses (statically
-        // linked CRT, forwarded export, import-only symbol), call the original
-        // declaration directly rather than jumping to null.
-        ResolvedForStore = MB.CreateSelect(
-            MB.CreateICmpEQ(ResolvedForStore, ConstantPointerNull::get(Ptr)),
-            Fallback, ResolvedForStore, "morok.fco.fallback");
-    }
+    // On Windows the fallback is the linker-resolved declaration. Prefer it over
+    // the PE export scan: a statically linked CRT symbol (for example
+    // __acrt_iob_func or __stdio_common_vfprintf from libucrt) can share a name
+    // with a ucrtbase.dll export, and calling the DLL copy mixes two CRTs.
 
     Value *MissKey = pointerKey(MB, M, rng, SiteKey, Recipe, Mul, Mask);
     Value *NewEncoded = MB.CreateXor(MB.CreatePtrToInt(ResolvedForStore, I64),
@@ -2885,67 +2886,14 @@ bool functionCallObfuscateModule(Module &M, const FcoParams &params,
             decoded = emitResolvedViaException(
                 cast<CallInst>(cb), M, exceptionRt, resolver, manualResolver,
                 name, symHash, rng);
-        } else if (manualResolver && isa<CallInst>(cb)) {
+        } else if (manualResolver) {
             Value *WinFallback = tt.isOSWindows()
                                      ? static_cast<Value *>(callee)
                                      : nullptr;
             decoded = emitCachedManualResolved(
-                cast<CallInst>(cb), M, resolver, resolverHashes, plan.site_salt,
+                cb, M, resolver, resolverHashes, plan.site_salt,
                 plan.name, plan.dlsym_hash, plan.dlsym_salt,
                 manualDlsymFallback, rtldDefaultVal, WinFallback, rng);
-        } else if (manualResolver) {
-            Value *resolved =
-                B.CreateCall(resolver,
-                             {ConstantInt::get(i64, symHash),
-                              ConstantInt::get(i64, plan.site_salt)},
-                             "morok.fco.hash.resolved");
-            for (std::uint64_t AliasHash :
-                 ArrayRef(resolverHashes).drop_front()) {
-                Value *AliasResolved =
-                    B.CreateCall(resolver,
-                                 {ConstantInt::get(i64, AliasHash),
-                                  ConstantInt::get(i64, plan.site_salt)},
-                                 "morok.fco.hash.alias.resolved");
-                resolved = B.CreateSelect(
-                    B.CreateICmpEQ(resolved, ConstantPointerNull::get(ptr)),
-                    AliasResolved, resolved,
-                    "morok.fco.hash.resolved.alias.sel");
-            }
-            if (tt.isOSWindows())
-                resolved = B.CreateSelect(
-                    B.CreateICmpEQ(resolved, ConstantPointerNull::get(ptr)),
-                    static_cast<Value *>(callee), resolved,
-                    "morok.fco.fallback");
-            if (manualDlsymFallback) {
-                Function *F = cb->getFunction();
-                BasicBlock *ResolveBB = cb->getParent();
-                BasicBlock *ContBB = ResolveBB->splitBasicBlock(
-                    cb->getIterator(), "morok.fco.hash.cont");
-                ResolveBB->getTerminator()->eraseFromParent();
-                BasicBlock *FallbackBB =
-                    BasicBlock::Create(ctx, "morok.fco.hash.dlsym", F, ContBB);
-                IRBuilder<> RB(ResolveBB);
-                RB.CreateCondBr(RB.CreateICmpEQ(resolved,
-                                                ConstantPointerNull::get(ptr),
-                                                "morok.fco.hash.miss"),
-                                FallbackBB, ContBB);
-
-                IRBuilder<> FB(FallbackBB);
-                Value *FallbackResolved = emitManualDlsymLookup(
-                    FB, M, resolver, plan.name, plan.dlsym_hash,
-                    plan.dlsym_salt, rtldDefaultVal, rng);
-                BasicBlock *FallbackIncoming = FB.GetInsertBlock();
-                FB.CreateBr(ContBB);
-
-                IRBuilder<> CB(&*ContBB->getFirstInsertionPt());
-                PHINode *FinalResolved =
-                    CB.CreatePHI(ptr, 2, "morok.fco.hash.resolved.final");
-                FinalResolved->addIncoming(resolved, ResolveBB);
-                FinalResolved->addIncoming(FallbackResolved, FallbackIncoming);
-                decoded = encodeResolvedPointer(CB, M, FinalResolved, rng);
-            } else {
-                decoded = encodeResolvedPointer(B, M, resolved, rng);
-            }
         } else {
             Value *rtld = B.CreateIntToPtr(
                 ConstantInt::getSigned(i64, rtldDefaultVal), ptr);

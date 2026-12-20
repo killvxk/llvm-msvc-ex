@@ -206,9 +206,11 @@ void invalidateCallerEffects(Function &F) {
 
 FunctionType *getContFnType(LLVMContext &Ctx, Type *RetTy) {
     Type *I64 = Type::getInt64Ty(Ctx);
-    auto *V2I64 = FixedVectorType::get(I64, 2);
     Type *PtrTy = PointerType::getUnqual(Ctx);
-    return FunctionType::get(RetTy, {I64, I64, I64, I64, V2I64, PtrTy},
+    // Keep the carrier as a scalar i64 argument. A <2 x i64> parameter is
+    // passed by reference on Windows x64, and a musttail hop can overwrite
+    // that temporary slot before the next continuation reads it.
+    return FunctionType::get(RetTy, {I64, I64, I64, I64, I64, PtrTy},
                              /*isVarArg=*/false);
 }
 
@@ -221,7 +223,6 @@ struct BlockPlan {
     BasicBlock *origBB = nullptr;
     Function *contFn = nullptr;
     std::array<unsigned, 4> perm{}; // logicalLane -> physical param index (0..3)
-    unsigned vecLane = 0;           // 0 or 1 in <2 x i64> %v0
     std::uint64_t expectedCookie = 0;
     std::uint64_t vecMask = 0;
     std::uint32_t tableSlot = 0;    // filled once table is assembled
@@ -313,11 +314,12 @@ std::array<unsigned, 4> randomPerm4(ir::IRRandom &rng) {
     return p;
 }
 
-// Compute the 4 permuted outgoing GPRs + <2 x i64> vector for jumping from
-// `Src` to `Dst` given `Src`'s decoded logical state `(keyA, keyB, cookie, noise)`.
+// Compute the 4 permuted outgoing GPRs + masked-cookie carrier for jumping
+// from `Src` to `Dst` given `Src`'s decoded logical state `(keyA, keyB,
+// cookie, noise)`.
 struct OutgoingState {
     std::array<Value *, 4> regs{};
-    Value *vec = nullptr;
+    Value *carrier = nullptr;
 };
 
 OutgoingState buildTransitionState(IRBuilderBase &B, const BlockPlan &Src,
@@ -326,8 +328,6 @@ OutgoingState buildTransitionState(IRBuilderBase &B, const BlockPlan &Src,
                                    ir::IRRandom &rng) {
     LLVMContext &Ctx = B.getContext();
     Type *I64 = Type::getInt64Ty(Ctx);
-    Type *I32 = Type::getInt32Ty(Ctx);
-    auto *V2I64 = FixedVectorType::get(I64, 2);
 
     const std::uint64_t saltA = rng.next() | 1ULL;
     const std::uint64_t saltB = rng.next() | 1ULL;
@@ -347,17 +347,11 @@ OutgoingState buildTransitionState(IRBuilderBase &B, const BlockPlan &Src,
     for (unsigned lane = 0; lane < 4; ++lane)
         out.regs[Dst.perm[lane]] = logical[lane];
 
-    // Pack NextCookie into Dst.vecLane masked by Dst.vecMask ^ NextKeyA.
+    // Mask NextCookie with Dst.vecMask ^ NextKeyA. The destination already
+    // receives NextKeyA in its KeyA slot, so it can derive the mask itself.
     Value *DynamicMask =
         B.CreateXor(NextKeyA, ConstantInt::get(I64, Dst.vecMask), "cps.vm");
-    Value *MaskedCookie = B.CreateXor(NextCookie, DynamicMask, "cps.vc");
-    const unsigned otherLane = 1u - Dst.vecLane;
-    Value *V = PoisonValue::get(V2I64);
-    V = B.CreateInsertElement(V, MaskedCookie, ConstantInt::get(I32, Dst.vecLane),
-                              "cps.vi0");
-    V = B.CreateInsertElement(V, DynamicMask, ConstantInt::get(I32, otherLane),
-                              "cps.vi1");
-    out.vec = V;
+    out.carrier = B.CreateXor(NextCookie, DynamicMask, "cps.vc");
     return out;
 }
 
@@ -394,7 +388,6 @@ bool stageFunction(Module &M, Function &F, ir::IRRandom &rng,
         BlockPlan bp;
         bp.origBB = &BB;
         bp.perm = randomPerm4(rng);
-        bp.vecLane = rng.range(2);
         bp.expectedCookie = rng.next() | 1ULL;
         bp.vecMask = rng.next() | 1ULL;
 
@@ -421,10 +414,8 @@ void emitStagedFunction(Module &M, StagedFunction &SF, GlobalVariable *TableGV,
                         std::uint64_t TableLen, ir::IRRandom &rng) {
     LLVMContext &Ctx = M.getContext();
     Type *I8 = Type::getInt8Ty(Ctx);
-    Type *I32 = Type::getInt32Ty(Ctx);
     Type *I64 = Type::getInt64Ty(Ctx);
     Type *PtrTy = PointerType::getUnqual(Ctx);
-    auto *V2I64 = FixedVectorType::get(I64, 2);
     auto *TableArrTy = ArrayType::get(PtrTy, TableLen);
     Function &OrigF = *SF.origFn;
 
@@ -442,7 +433,7 @@ void emitStagedFunction(Module &M, StagedFunction &SF, GlobalVariable *TableGV,
         Value *KeyB = ContFn->getArg(BP.perm[1]);
         Value *Cookie = ContFn->getArg(BP.perm[2]);
         Value *Noise = ContFn->getArg(BP.perm[3]);
-        Value *VecIn = ContFn->getArg(4);
+        Value *CarrierIn = ContFn->getArg(4);
 
         // Build ValueMap for this single block: allocas -> GEP into %frame,
         // arguments -> load from %frame, intra-block instructions -> cloned.
@@ -510,15 +501,12 @@ void emitStagedFunction(Module &M, StagedFunction &SF, GlobalVariable *TableGV,
             continue;
         }
 
-        // Decode companion vector cookie and compute authentication delta
+        // Decode companion carrier cookie and compute authentication delta
         // (guaranteed 0 on valid control-flow paths) + opaque zero so -O2
         // cannot fold the indirect table lookup into a direct branch.
-        const unsigned otherVecLane = 1u - BP.vecLane;
-        Value *VReal = B.CreateExtractElement(
-            VecIn, ConstantInt::get(I32, BP.vecLane), "cps.vr");
-        Value *VMask = B.CreateExtractElement(
-            VecIn, ConstantInt::get(I32, otherVecLane), "cps.vmask");
-        Value *VecCookie = B.CreateXor(VReal, VMask, "cps.vck");
+        Value *VMask =
+            B.CreateXor(KeyA, ConstantInt::get(I64, BP.vecMask), "cps.vmask");
+        Value *VecCookie = B.CreateXor(CarrierIn, VMask, "cps.vck");
         Value *AuthDiff = B.CreateXor(Cookie, VecCookie, "cps.auth");
         Value *Oz = ir::emitOpaqueZero(B, M, rng, cast<IntegerType>(I64),
                                        Cookie, "morok.cps.oz");
@@ -553,7 +541,8 @@ void emitStagedFunction(Module &M, StagedFunction &SF, GlobalVariable *TableGV,
             for (unsigned r = 0; r < 4; ++r)
                 ChosenOut.regs[r] =
                     B.CreateSelect(Cond, TrueOut.regs[r], FalseOut.regs[r]);
-            ChosenOut.vec = B.CreateSelect(Cond, TrueOut.vec, FalseOut.vec);
+            ChosenOut.carrier =
+                B.CreateSelect(Cond, TrueOut.carrier, FalseOut.carrier);
         } else if (auto *SI = dyn_cast<SwitchInst>(OrigTerm)) {
             Value *SwitchVal = MapValue(
                 SI->getCondition(), VMap,
@@ -577,7 +566,8 @@ void emitStagedFunction(Module &M, StagedFunction &SF, GlobalVariable *TableGV,
                 for (unsigned r = 0; r < 4; ++r)
                     ChosenOut.regs[r] =
                         B.CreateSelect(Match, CaseOut.regs[r], ChosenOut.regs[r]);
-                ChosenOut.vec = B.CreateSelect(Match, CaseOut.vec, ChosenOut.vec);
+                ChosenOut.carrier =
+                    B.CreateSelect(Match, CaseOut.carrier, ChosenOut.carrier);
             }
         }
 
@@ -593,7 +583,7 @@ void emitStagedFunction(Module &M, StagedFunction &SF, GlobalVariable *TableGV,
         CallInst *TailCall = B.CreateCall(
             SF.contFnTy, NextFnPtr,
             {ChosenOut.regs[0], ChosenOut.regs[1], ChosenOut.regs[2],
-             ChosenOut.regs[3], ChosenOut.vec, FramePtr});
+             ChosenOut.regs[3], ChosenOut.carrier, FramePtr});
         TailCall->setCallingConv(CallingConv::PreserveNone);
         TailCall->setTailCallKind(CallInst::TCK_MustTail);
 
@@ -657,12 +647,6 @@ void emitStagedFunction(Module &M, StagedFunction &SF, GlobalVariable *TableGV,
     Value *InitMask =
         WB.CreateXor(InitKeyA, ConstantInt::get(I64, EntryBP.vecMask));
     Value *InitMaskedCookie = WB.CreateXor(InitCookie, InitMask);
-    const unsigned otherLane = 1u - EntryBP.vecLane;
-    Value *InitVec = PoisonValue::get(V2I64);
-    InitVec = WB.CreateInsertElement(
-        InitVec, InitMaskedCookie, ConstantInt::get(I32, EntryBP.vecLane));
-    InitVec =
-        WB.CreateInsertElement(InitVec, InitMask, ConstantInt::get(I32, otherLane));
 
     // Load entry continuation through the table as well so even the entry hop
     // goes through the shuffled dispatch array.
@@ -676,8 +660,8 @@ void emitStagedFunction(Module &M, StagedFunction &SF, GlobalVariable *TableGV,
 
     CallInst *EntryCall = WB.CreateCall(
         SF.contFnTy, EntryFnPtr,
-        {initRegs[0], initRegs[1], initRegs[2], initRegs[3], InitVec,
-         FrameAlloca});
+        {initRegs[0], initRegs[1], initRegs[2], initRegs[3],
+         InitMaskedCookie, FrameAlloca});
     EntryCall->setCallingConv(CallingConv::PreserveNone);
     if (OrigF.doesNotThrow())
         EntryCall->setDoesNotThrow();

@@ -26228,7 +26228,7 @@ Function *windowsDirectSyscallThunk(Module &M) {
     auto *asmTy = FunctionType::get(ip, {i32, ip, ip, ip, ip}, false);
     InlineAsm *IA = InlineAsm::get(
         asmTy, "movq %rcx, %r10\nsyscall",
-        "={rax},{eax},{rcx},{rdx},{r8},{r9},~{r10},~{r11},~{memory},"
+        "={rax},{eax},{rcx},{rdx},{r8},{r9},~{r10},~{r11},~{rcx},~{memory},"
         "~{dirflag},~{fpsr},~{flags}",
         /*hasSideEffects=*/true);
     SmallVector<Value *, 5> args;
@@ -26262,7 +26262,7 @@ Function *windowsDirectSyscall5Thunk(Module &M) {
         asmTy,
         "subq $$0x30, %rsp\nmovq $6, 0x28(%rsp)\nmovq %rcx, %r10\n"
         "syscall\naddq $$0x30, %rsp",
-        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,~{r10},~{r11},~{memory},"
+        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,~{r10},~{r11},~{rcx},~{memory},"
         "~{dirflag},~{fpsr},~{flags}",
         /*hasSideEffects=*/true);
     SmallVector<Value *, 6> args;
@@ -26303,7 +26303,7 @@ Function *windowsDirectSyscall11Thunk(Module &M) {
         "movq $10, 0x48(%rsp)\nmovq $11, 0x50(%rsp)\n"
         "movq $12, 0x58(%rsp)\nmovq %rcx, %r10\n"
         "syscall\naddq $$0x60, %rsp",
-        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,r,r,r,r,r,r,~{r10},~{r11},"
+        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,r,r,r,r,r,r,~{r10},~{r11},~{rcx},"
         "~{memory},~{dirflag},~{fpsr},~{flags}",
         /*hasSideEffects=*/true);
     SmallVector<Value *, 12> args;
@@ -26336,7 +26336,7 @@ Function *windowsDirectSyscall6Thunk(Module &M) {
         asmTy,
         "subq $$0x40, %rsp\nmovq $6, 0x28(%rsp)\nmovq $7, 0x30(%rsp)\n"
         "movq %rcx, %r10\nsyscall\naddq $$0x40, %rsp",
-        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,r,~{r10},~{r11},~{memory},"
+        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,r,~{r10},~{r11},~{rcx},~{memory},"
         "~{dirflag},~{fpsr},~{flags}",
         /*hasSideEffects=*/true);
     SmallVector<Value *, 7> args;
@@ -26370,7 +26370,7 @@ Function *windowsDirectSyscall7Thunk(Module &M) {
         asmTy,
         "subq $$0x40, %rsp\nmovq $6, 0x28(%rsp)\nmovq $7, 0x30(%rsp)\n"
         "movq $8, 0x38(%rsp)\nmovq %rcx, %r10\nsyscall\naddq $$0x40, %rsp",
-        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,r,r,~{r10},~{r11},~{memory},"
+        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,r,r,~{r10},~{r11},~{rcx},~{memory},"
         "~{dirflag},~{fpsr},~{flags}",
         /*hasSideEffects=*/true);
     SmallVector<Value *, 8> args;
@@ -26798,7 +26798,7 @@ Function *windowsIndirectSyscallThunk(Module &M) {
     auto *asmTy = FunctionType::get(ip, {i32, ip, ip, ip, ip, ip}, false);
     InlineAsm *IA = InlineAsm::get(
         asmTy, "movq %rcx, %r10\ncallq *$6",
-        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,~{r10},~{r11},~{memory},"
+        "={rax},{eax},{rcx},{rdx},{r8},{r9},r,~{r10},~{r11},~{rcx},~{memory},"
         "~{dirflag},~{fpsr},~{flags}",
         /*hasSideEffects=*/true);
     SmallVector<Value *, 6> args;
