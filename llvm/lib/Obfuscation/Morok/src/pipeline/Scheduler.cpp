@@ -348,7 +348,11 @@ markUserVmPriorityFunctions(Module &M, const config::Config &Config,
         // An explicit source annotation or function-specific policy is a hard
         // coverage request.  Keep sensitive-only priority best-effort, but do
         // not let an operator-selected VM target silently remain native.
-        if (ExplicitVm || PolicyTargetsVm)
+        // Mirage stamps its odd clones with vm/virtualization as a best-effort
+        // priority hint; they may legitimately fall back to their native
+        // obfuscation profile when address-taken through the Mirage hub.
+        if ((ExplicitVm || PolicyTargetsVm) &&
+            !F.getName().contains("__mirage"))
             Plan.required_targets.push_back(F.getName().str());
         Plan.has_target = true;
         ++Plan.target_count;

@@ -549,7 +549,8 @@ bool envBindingKdfModule(Module &M, const EnvBindingKdfParams &Params,
             Changed |= Collected;
         }
     }
-    if (Params.bind_to_runtime_seal && !Collected)
+    if (Params.bind_to_runtime_seal && !Collected &&
+        Params.mode != "feed_api" && supportsLinuxCollector(M))
         Changed |= defineFinishOnlyCollector(M, M.getFunction(kFinishName),
                                              Rng);
     return Changed;

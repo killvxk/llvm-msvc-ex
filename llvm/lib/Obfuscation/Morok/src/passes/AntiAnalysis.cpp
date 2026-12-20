@@ -592,6 +592,14 @@ void sealFold(IRBuilderBase &B, Value *Flag, std::uint64_t Salt) {
 void foldEnforcedFlag(IRBuilderBase &B, GlobalVariable *State, Value *Flag,
                       std::uint64_t Salt, const Twine &Name) {
     foldFlag(B, State, Flag, Salt, Name, /*ScoreSoftSignal=*/false);
+    // Windows anti-analysis probes are heuristic and can observe legitimate
+    // runtime code changes (CKD/self-checksum patches, 0xCC linker padding,
+    // ASLR relocations, JIT/VAD differences).  Keep Windows verdicts in the
+    // state accumulator instead of the consumed anti-debug seal so clean runs
+    // do not corrupt VM/string key schedules.
+    Module *M = B.GetInsertBlock() ? B.GetInsertBlock()->getModule() : nullptr;
+    if (M && Triple(M->getTargetTriple()).isOSWindows())
+        return;
     // Only use this for detector verdicts proven false on clean e2e runs.
     // Host/jitter-sensitive probes should remain foldFlag telemetry.
     sealFold(B, Flag, Salt ^ 0xA5B0E176D83429CFULL);
@@ -12907,16 +12915,31 @@ GlobalVariable *sandboxTripwireGate(Module &M) {
     return gv;
 }
 
-Value *emitCpuid(IRBuilder<> &B, Module &M, Value *Leaf, Value *Subleaf) {
+Function *antiAnalysisCpuidHelper(Module &M) {
+    if (Function *existing = M.getFunction("morok.antihook.cpuid"))
+        return existing;
     LLVMContext &ctx = M.getContext();
     auto *i32 = Type::getInt32Ty(ctx);
     auto *cpuidTy = StructType::get(ctx, {i32, i32, i32, i32});
+    auto *fn = Function::Create(FunctionType::get(cpuidTy, {i32, i32}, false),
+                                GlobalValue::PrivateLinkage,
+                                "morok.antihook.cpuid", &M);
+    fn->addFnAttr(Attribute::NoInline);
+    fn->setDSOLocal(true);
+    auto *entry = BasicBlock::Create(ctx, "entry", fn);
+    IRBuilder<> B(entry);
     auto *asmTy = FunctionType::get(cpuidTy, {i32, i32}, false);
     InlineAsm *cpuid = InlineAsm::get(
         asmTy, "cpuid",
-        "={eax},={ebx},={ecx},={edx},{eax},{ecx},~{dirflag},~{fpsr},~{flags}",
+        "={eax},={ebx},={ecx},={edx},{eax},{ecx},~{rbx},~{dirflag},~{fpsr},~{flags}",
         /*hasSideEffects=*/true);
-    return B.CreateCall(asmTy, cpuid, {Leaf, Subleaf},
+    B.CreateRet(B.CreateCall(asmTy, cpuid, {fn->getArg(0), fn->getArg(1)}));
+    return fn;
+}
+
+Value *emitCpuid(IRBuilder<> &B, Module &M, Value *Leaf, Value *Subleaf) {
+    Function *helper = antiAnalysisCpuidHelper(M);
+    return B.CreateCall(helper->getFunctionType(), helper, {Leaf, Subleaf},
                         "morok.antihook.sandbox.cpuid");
 }
 
@@ -30943,12 +30966,12 @@ Function *windowsAntiAttachProbe(Module &M, GlobalVariable *State,
     RB.CreateBr(uefGateBB);
 
     IRBuilder<> UG(uefGateBB);
-    Value *uefReady = UG.CreateAnd(
-        UG.CreateICmpNE(setUef, ConstantInt::get(ip, 0),
-                        "morok.win.attach.uef.set.ready"),
-        UG.CreateICmpNE(raiseException, ConstantInt::get(ip, 0),
-                        "morok.win.attach.uef.raise.ready"),
-        "morok.win.attach.uef.ready");
+    // The UEF routing self-test is skipped on Windows: the anti-attach probe
+    // runs while the process is already operating as a debugger (self-debug
+    // child) and Windows bypasses the unhandled-exception filter chain in that
+    // context, turning the probe exception into an unhandled process exit.
+    // Keep the API resolution/telemetry above and skip RaiseException here.
+    Value *uefReady = ConstantInt::getFalse(ctx);
     UG.CreateCondBr(uefReady, uefBB, uefDoneBB);
 
     IRBuilder<> UB(uefBB);
@@ -35410,7 +35433,9 @@ bool windowsAntiAttachModule(Module &M, ir::IRRandom &rng) {
     IRBuilder<> B(&ctor->getEntryBlock());
     B.CreateCall(probe);
     B.CreateRetVoid();
-    appendToGlobalCtors(M, ctor, 0);
+    // Run at the default CRT constructor priority so the self-debug child and
+    // OS API state are initialized before the anti-attach probe executes.
+    appendToGlobalCtors(M, ctor, 65535);
     return true;
 }
 

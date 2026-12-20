@@ -2584,7 +2584,8 @@ Value *emitCachedManualResolved(CallInst *CI, Module &M,
                                 std::uint64_t SiteSalt, StringRef Symbol,
                                 std::uint64_t DlsymHash,
                                 std::uint64_t DlsymSalt, bool UseDlsymFallback,
-                                int RtldDefaultVal, ir::IRRandom &rng) {
+                                int RtldDefaultVal, Value *Fallback,
+                                ir::IRRandom &rng) {
     LLVMContext &Ctx = M.getContext();
     auto *I64 = Type::getInt64Ty(Ctx);
     auto *Ptr = PointerType::getUnqual(Ctx);
@@ -2654,6 +2655,14 @@ Value *emitCachedManualResolved(CallInst *CI, Module &M,
         FinalResolved->addIncoming(FallbackResolved, FallbackIncoming);
         ResolvedForStore = FinalResolved;
         MB.SetInsertPoint(StoreBB);
+    }
+    if (Fallback) {
+        // Windows has no dlsym fallback: if the PE export scan misses (statically
+        // linked CRT, forwarded export, import-only symbol), call the original
+        // declaration directly rather than jumping to null.
+        ResolvedForStore = MB.CreateSelect(
+            MB.CreateICmpEQ(ResolvedForStore, ConstantPointerNull::get(Ptr)),
+            Fallback, ResolvedForStore, "morok.fco.fallback");
     }
 
     Value *MissKey = pointerKey(MB, M, rng, SiteKey, Recipe, Mul, Mask);
@@ -2877,10 +2886,13 @@ bool functionCallObfuscateModule(Module &M, const FcoParams &params,
                 cast<CallInst>(cb), M, exceptionRt, resolver, manualResolver,
                 name, symHash, rng);
         } else if (manualResolver && isa<CallInst>(cb)) {
+            Value *WinFallback = tt.isOSWindows()
+                                     ? static_cast<Value *>(callee)
+                                     : nullptr;
             decoded = emitCachedManualResolved(
                 cast<CallInst>(cb), M, resolver, resolverHashes, plan.site_salt,
                 plan.name, plan.dlsym_hash, plan.dlsym_salt,
-                manualDlsymFallback, rtldDefaultVal, rng);
+                manualDlsymFallback, rtldDefaultVal, WinFallback, rng);
         } else if (manualResolver) {
             Value *resolved =
                 B.CreateCall(resolver,
@@ -2899,6 +2911,11 @@ bool functionCallObfuscateModule(Module &M, const FcoParams &params,
                     AliasResolved, resolved,
                     "morok.fco.hash.resolved.alias.sel");
             }
+            if (tt.isOSWindows())
+                resolved = B.CreateSelect(
+                    B.CreateICmpEQ(resolved, ConstantPointerNull::get(ptr)),
+                    static_cast<Value *>(callee), resolved,
+                    "morok.fco.fallback");
             if (manualDlsymFallback) {
                 Function *F = cb->getFunction();
                 BasicBlock *ResolveBB = cb->getParent();

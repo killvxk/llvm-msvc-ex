@@ -460,7 +460,7 @@ Value *emitCpuidProbe(Builder &B, Module &M, Value *Leaf, Value *Subleaf) {
     auto *AsmTy = FunctionType::get(CpuidTy, {I32, I32}, false);
     InlineAsm *Cpuid = InlineAsm::get(
         AsmTy, "cpuid",
-        "={eax},={ebx},={ecx},={edx},{eax},{ecx},~{dirflag},~{fpsr},~{flags}",
+        "={eax},={ebx},={ecx},={edx},{eax},{ecx},~{rbx},~{dirflag},~{fpsr},~{flags}",
         /*hasSideEffects=*/true);
     return B.CreateCall(AsmTy, Cpuid, {Leaf, Subleaf}, "morok.sdb.env.cpuid");
 }
