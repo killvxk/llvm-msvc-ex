@@ -1,0 +1,12 @@
+[global]
+preset = "none"
+seed = 1234
+
+[passes.bcf]
+enabled = true
+probability = 0
+
+[[policy]]
+function = "^op_chain32$"
+passes.bcf.enabled = true
+passes.bcf.probability = 100

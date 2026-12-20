@@ -1,0 +1,27 @@
+[global]
+preset = "none"
+seed = 1234
+
+[passes.bcf]
+enabled = true
+probability = 100
+
+[passes.self_checksum_constants]
+enabled = true
+probability = 100
+max_constants = 8
+region_bytes = 32
+
+[passes.string_encryption]
+enabled = true
+probability = 100
+
+[passes.anti_debugging]
+enabled = true
+
+[passes.virtualization]
+enabled = true
+probability = 100
+max_functions = 8
+max_instructions = 1200
+max_registers = 255

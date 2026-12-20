@@ -1,0 +1,12 @@
+[global]
+preset = "none"
+seed = 1234
+
+[passes.bcf]
+enabled = true
+probability = 0
+
+[[policy]]
+function = "^__morok_policy_miss__$"
+passes.bcf.enabled = true
+passes.bcf.probability = 100

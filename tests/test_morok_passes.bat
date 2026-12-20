@@ -132,6 +132,12 @@ for /f "usebackq tokens=1-4 delims=|" %%A in ("morok_scheduler_passes.txt") do (
     if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
     set /a TOTAL+=1
 )
+call :check_scheduler_hygiene
+if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
+set /a TOTAL+=1
+call :check_scheduler_policy
+if not "!ERRORLEVEL!"=="0" (set /a FAILED+=1) else (set /a PASSED+=1)
+set /a TOTAL+=1
 
 echo.
 if !FAILED! gtr 0 (
@@ -278,6 +284,9 @@ set "SCFG=%TESTDIR%\sched_cfg_%SNAME%.toml"
 if /I "%SEXTRA%"=="tfunction" (
     call :append_scheduler_section "%SCFG%" "%SSECTION%"
     >>"%SCFG%" echo generator = "tfunction"
+    >>"%SCFG%" echo tf_const = 2654435769
+    >>"%SCFG%" echo nested_dispatch = true
+    >>"%SCFG%" echo warmup = 4
 ) else (
     if not "%SEXTRA%"=="" call :append_scheduler_section "%SCFG%" "%SEXTRA%"
     call :append_scheduler_section "%SCFG%" "%SSECTION%"
@@ -345,6 +354,126 @@ if /I "%~2"=="virtualization" (
     >>"%~1" echo max_instructions = 1200
     >>"%~1" echo max_registers = 255
 )
+exit /b 0
+
+:check_scheduler_hygiene
+set "SOUT=%TESTDIR%\sched_hygiene.ll"
+set "SOPTLOG=%TESTDIR%\opt_sched_hygiene.log"
+set "MOROK_CONFIG=%CD%\morok_scheduler_hygiene.toml"
+"%OPT%" -S -verify-each -passes=morok "%TESTDIR%\win.bc" -o "%SOUT%" > "%SOPTLOG%" 2>&1
+set "SOPT_RC=!ERRORLEVEL!"
+set "MOROK_CONFIG="
+if not "!SOPT_RC!"=="0" (
+    echo   FAIL opt scheduler hygiene
+    type "%SOPTLOG%"
+    exit /b 1
+)
+for %%M in (morok.sc.diff morok.str.seed.sealed morok.vm.bytecode morok.helper.bound) do (
+    findstr /C:"%%M" "%SOUT%" >nul
+    if errorlevel 1 (
+        echo   FAIL hygiene marker %%M
+        type "%SOPTLOG%"
+        exit /b 1
+    )
+)
+findstr /R /C:"^define .*@morok\." "%SOUT%" > "%TESTDIR%\hygiene_funcs.txt"
+if errorlevel 1 (
+    echo   FAIL hygiene missing generated morok functions
+    exit /b 1
+)
+findstr /V /C:" private " "%TESTDIR%\hygiene_funcs.txt" >nul
+if not errorlevel 1 (
+    echo   FAIL hygiene non-private morok function
+    exit /b 1
+)
+findstr /R /C:"^@morok\..* = " "%SOUT%" > "%TESTDIR%\hygiene_globs.txt"
+if errorlevel 1 (
+    echo   FAIL hygiene missing generated morok globals
+    exit /b 1
+)
+findstr /V /C:" private " "%TESTDIR%\hygiene_globs.txt" >nul
+if not errorlevel 1 (
+    echo   FAIL hygiene non-private morok global
+    exit /b 1
+)
+set "SEXE=%TESTDIR%\sched_hygiene.exe"
+set "SOUTLOG=%TESTDIR%\sched_hygiene.run.log"
+set "SOUTTXT=%TESTDIR%\sched_hygiene.out"
+"%CLANG%" -O0 "%SOUT%" -o "%SEXE%" > "%SOUTLOG%" 2>&1
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL link scheduler hygiene
+    type "%SOUTLOG%"
+    exit /b 1
+)
+"%SEXE%" > "%SOUTTXT%" 2>> "%SOUTLOG%"
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL run scheduler hygiene
+    type "%SOUTLOG%"
+    exit /b 1
+)
+fc /b "%TESTDIR%\base.out" "%SOUTTXT%" >nul
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL output mismatch scheduler hygiene
+    exit /b 1
+)
+del /q "%SOUT%" "%SEXE%" "%SOUTTXT%" "%SOUTLOG%" "%SOPTLOG%" "%TESTDIR%\hygiene_funcs.txt" "%TESTDIR%\hygiene_globs.txt" >nul 2>&1
+echo   PASS scheduler hygiene
+exit /b 0
+
+:check_scheduler_policy
+set "PBASE=%TESTDIR%\policy_base.ll"
+set "PMISS=%TESTDIR%\policy_miss.ll"
+set "PHIT=%TESTDIR%\policy_hit.ll"
+set "PLOG=%TESTDIR%\opt_scheduler_policy.log"
+set "MOROK_CONFIG=%CD%\morok_scheduler_none.toml"
+"%OPT%" -S -verify-each -passes=morok "%TESTDIR%\win.bc" -o "%PBASE%" > "%PLOG%" 2>&1
+set "PRC=!ERRORLEVEL!"
+set "MOROK_CONFIG="
+if not "!PRC!"=="0" (
+    echo   FAIL opt scheduler policy baseline
+    type "%PLOG%"
+    exit /b 1
+)
+set "MOROK_CONFIG=%CD%\morok_scheduler_policy_miss.toml"
+"%OPT%" -S -verify-each -passes=morok "%TESTDIR%\win.bc" -o "%PMISS%" >> "%PLOG%" 2>&1
+set "PRC=!ERRORLEVEL!"
+set "MOROK_CONFIG="
+if not "!PRC!"=="0" (
+    echo   FAIL opt scheduler policy miss
+    type "%PLOG%"
+    exit /b 1
+)
+fc /b "%PBASE%" "%PMISS%" >nul
+if not "!ERRORLEVEL!"=="0" (
+    echo   FAIL policy miss changed IR
+    exit /b 1
+)
+set "MOROK_CONFIG=%CD%\morok_scheduler_policy.toml"
+"%OPT%" -S -verify-each -passes=morok "%TESTDIR%\win.bc" -o "%PHIT%" >> "%PLOG%" 2>&1
+set "PRC=!ERRORLEVEL!"
+set "MOROK_CONFIG="
+if not "!PRC!"=="0" (
+    echo   FAIL opt scheduler policy hit
+    type "%PLOG%"
+    exit /b 1
+)
+fc /b "%PBASE%" "%PHIT%" >nul
+set "PFC=!ERRORLEVEL!"
+if "!PFC!"=="0" (
+    echo   FAIL policy hit did not change IR
+    exit /b 1
+)
+if not "!PFC!"=="1" (
+    echo   FAIL policy hit IR compare
+    exit /b 1
+)
+findstr /C:"morok.bcf.opaque" "%PHIT%" >nul
+if errorlevel 1 (
+    echo   FAIL policy hit missing BCF marker
+    exit /b 1
+)
+del /q "%PBASE%" "%PMISS%" "%PHIT%" "%PLOG%" >nul 2>&1
+echo   PASS scheduler policy
 exit /b 0
 
 :fail
